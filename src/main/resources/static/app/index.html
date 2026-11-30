@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kit Desk test client</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <!--
+    Kit Desk test front end. A plain client of the public API (openapi.yaml): it only sends
+    requests and shows the answers. Every rule (limits, availability, who may do what) is
+    enforced by the service, so anything this page lets you try, the API still checks.
+  -->
+  <header>
+    <h1>Kit Desk <span class="sub">test client</span></h1>
+    <div id="who" hidden>
+      <span id="who-text"></span>
+      <button id="logout" type="button">Log out</button>
+    </div>
+  </header>
+
+  <main>
+    <section id="login-view" class="card">
+      <h2>Log in</h2>
+      <form id="login-form">
+        <label>Email <input id="email" type="email" autocomplete="username" required></label>
+        <label>Password <input id="password" type="password" autocomplete="current-password" required></label>
+        <button type="submit">Log in</button>
+      </form>
+      <p class="hint">Demo accounts (password <code>password</code>):</p>
+      <div class="quick">
+        <button type="button" data-email="alice@kitdesk.test">alice (student)</button>
+        <button type="button" data-email="bob@kitdesk.test">bob (student)</button>
+        <button type="button" data-email="carol@kitdesk.test">carol (lapsed subscription)</button>
+        <button type="button" data-email="staff@kitdesk.test">staff</button>
+      </div>
+    </section>
+
+    <section id="student-view" hidden>
+      <div class="card">
+        <h2>Find gear</h2>
+        <form id="search-form" class="row">
+          <label>Category
+            <select id="category">
+              <option value="">All</option>
+              <option value="CAMERA">Cameras</option>
+              <option value="LENS">Lenses</option>
+              <option value="LIGHTING">Lighting</option>
+              <option value="SOUND">Sound</option>
+            </select>
+          </label>
+          <label>From <input id="from" type="date" required></label>
+          <label>To <input id="to" type="date" required></label>
+          <button type="submit">Show free units</button>
+        </form>
+        <p class="hint">Uses <code>GET /models/{id}/units?availableFrom&amp;availableTo</code>: only units free on every day are listed.</p>
+        <div id="units"></div>
+      </div>
+      <div class="card">
+        <h2>My reservations <button type="button" class="small" id="refresh-mine">Refresh</button></h2>
+        <div id="mine"></div>
+      </div>
+    </section>
+
+    <section id="staff-view" hidden>
+      <div class="card">
+        <h2>Reservations</h2>
+        <form id="staff-filter" class="row">
+          <label>Status
+            <select id="staff-status">
+              <option value="">Any</option>
+              <option>RESERVED</option>
+              <option>PICKED_UP</option>
+              <option>RETURNED</option>
+              <option>CANCELLED</option>
+              <option>EXPIRED</option>
+            </select>
+          </label>
+          <label class="check"><input id="staff-overdue" type="checkbox"> Overdue only</label>
+          <button type="submit">Show</button>
+        </form>
+        <div id="all"></div>
+      </div>
+      <div class="card">
+        <h2>Emails</h2>
+        <form id="email-filter" class="row">
+          <label>Status
+            <select id="email-status">
+              <option>FAILED</option>
+              <option>PENDING</option>
+              <option>SENT</option>
+            </select>
+          </label>
+          <button type="submit">Show</button>
+        </form>
+        <p class="hint">FAILED emails gave up for good and wait for a person. Retry puts one back in the queue.</p>
+        <div id="emails"></div>
+      </div>
+    </section>
+
+    <section id="console" class="card" hidden>
+      <h2>Last API call</h2>
+      <div class="row">
+        <button type="button" id="replay" disabled>Send last change again (same Idempotency-Key)</button>
+        <button type="button" id="forged">Call the API with a tampered token</button>
+      </div>
+      <div id="banner" hidden></div>
+      <pre id="last"></pre>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>
