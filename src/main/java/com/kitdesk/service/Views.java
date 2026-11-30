@@ -3,6 +3,9 @@ package com.kitdesk.service;
 import com.kitdesk.domain.Category;
 import com.kitdesk.domain.CategoryCode;
 import com.kitdesk.domain.EquipmentModel;
+import com.kitdesk.domain.Notification;
+import com.kitdesk.domain.NotificationStatus;
+import com.kitdesk.domain.NotificationType;
 import com.kitdesk.domain.Reservation;
 import com.kitdesk.domain.ReservationStatus;
 import com.kitdesk.domain.Role;
@@ -79,6 +82,17 @@ public final class Views {
             return new ReservationView(r.getPublicId(), r.getUnit().getPublicId(), r.getUnit().getAssetTag(),
                     m.getPublicId(), m.getDisplayName(), m.getCategory().getCode(), r.getStartDate(),
                     r.getEndDate(), r.getStatus(), r.isOverdue(today), r.getVersion(), r.getCreatedAt(), student);
+        }
+    }
+
+    /** An outbox email, for staff. The subject and text aren't shown: the list is for follow-up. */
+    public record NotificationView(String id, String reservationId, NotificationType type, String recipient,
+                                   NotificationStatus status, int attemptCount, String lastError,
+                                   Instant createdAt, Instant lastAttemptAt) {
+        static NotificationView of(Notification n) {
+            return new NotificationView(n.getPublicId(), n.getReservation().getPublicId(), n.getType(),
+                    n.getRecipient(), n.getStatus(), n.getAttemptCount(), n.getLastError(), n.getCreatedAt(),
+                    n.getLastAttemptAt());
         }
     }
 }

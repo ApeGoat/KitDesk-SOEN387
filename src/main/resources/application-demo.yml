@@ -4,3 +4,9 @@
 spring:
   flyway:
     locations: classpath:db/migration,classpath:db/demo
+kitdesk:
+  outbox:
+    # Retries every few seconds instead of minutes, so a retry and a final failure can be shown live.
+    first-retry-delay: ${OUTBOX_FIRST_RETRY_DELAY:PT5S}
+    # A refused key or sender is retried every 10 seconds, so fixing it shows up quickly.
+    pause-after-refusal: ${OUTBOX_PAUSE_AFTER_REFUSAL:PT10S}

@@ -25,7 +25,8 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * The booking use cases (§5.6): book, list, get, cancel, pick up, return.
  *
- * <p>Each write is one transaction, opened here. This class owns the rules that look across
+ * <p>Each write is one transaction, opened here. Booking and cancel also queue their email in that
+ * same transaction ({@link Outbox}). This class owns the rules that look across
  * many reservations (subscription, overdue lock-out, and the category limit, where this class
  * loads the student's overlapping rentals under the student lock and
  * {@code Reservation.checkCategoryLimit} counts them per day), the per-user rules (a
@@ -46,13 +47,15 @@ public class ReservationService {
     private final ReservationRepository reservations;
     private final UserRepository users;
     private final RowLocks locks;
+    private final Outbox outbox;
     private final Clock clock;
 
     public ReservationService(ReservationRepository reservations, UserRepository users, RowLocks locks,
-                              Clock clock) {
+                              Outbox outbox, Clock clock) {
         this.reservations = reservations;
         this.users = users;
         this.locks = locks;
+        this.outbox = outbox;
         this.clock = clock;
     }
 
@@ -127,6 +130,9 @@ public class ReservationService {
         Reservation reservation = Reservation.create(student, unit, booking.startDate(), booking.endDate(),
                 today, clock.instant());
         save(reservation);
+        // Same transaction as the booking: the confirmation email is queued if and only if the
+        // booking commits. It is sent later by OutboxWorker, never here.
+        outbox.bookingConfirmed(reservation);
         return view(caller, reservation, today);
     }
 
@@ -144,8 +150,8 @@ public class ReservationService {
         save(reservation);
         if (caller.isStaff()) {
             log.info("Staff user {} cancelled reservation {}", caller.userId(), reservation.getPublicId());
-            // TODO(outbox): tell the student their booking was cancelled by the desk.
         }
+        outbox.bookingCancelled(reservation, caller.isStaff());
         return view(caller, reservation, today());
     }
 

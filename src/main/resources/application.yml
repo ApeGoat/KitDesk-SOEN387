@@ -3,6 +3,12 @@
 spring:
   application:
     name: kitdesk
+  # Two scheduler threads, so a slow outbox run (Resend hanging: up to 20 x 5 s) never holds up
+  # the expiry and reassignment jobs.
+  task:
+    scheduling:
+      pool:
+        size: 2
   datasource:
     url: ${DB_URL:jdbc:postgresql://localhost:5432/kitdesk}
     username: ${DB_USER:kitdesk}
@@ -31,6 +37,23 @@ kitdesk:
     expiry-cron: "0 5 0 * * *"       # 00:05 every day
     reassign-cron: "0 0 * * * *"     # every hour
     key-cleanup-cron: "0 30 * * * *" # every hour, at half past
+  # The email outbox: OutboxWorker sends PENDING emails in the background.
+  outbox:
+    cron: "*/5 * * * * *"      # look for due emails every 5 seconds
+    max-attempts: 6            # first try + 5 retries
+    first-retry-delay: PT1M    # then 2, 4, 8, 16 minutes: all done in about 31 minutes
+    batch-size: 20             # emails per run, at most
+    # Bad API key, unverified sender or quota used up: stop calling Resend this long, then try again.
+    # The emails keep their attempts and stay PENDING (a simple circuit breaker).
+    pause-after-refusal: PT1M
+  # Resend, the email API. With no API key the app still runs; emails just stay PENDING.
+  resend:
+    api-key: ${RESEND_API_KEY:}
+    from: ${RESEND_FROM:Kit Desk <onboarding@resend.dev>}
+    base-url: ${RESEND_BASE_URL:https://api.resend.com}
+    # Demo only: send every email to this address instead (Resend's test sender can only reach you).
+    redirect-to: ${RESEND_REDIRECT_TO:}
+    timeout: PT5S              # per attempt: connecting, and the whole request
 
 server:
   port: ${PORT:8080}

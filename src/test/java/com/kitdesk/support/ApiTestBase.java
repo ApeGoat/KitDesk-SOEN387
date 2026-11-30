@@ -57,6 +57,7 @@ public abstract class ApiTestBase {
     @BeforeEach
     void cleanSlate() {
         jdbc.update("DELETE FROM idempotency_keys");
+        jdbc.update("DELETE FROM notifications");
         jdbc.update("DELETE FROM reservations");
         jdbc.update("UPDATE units SET active = TRUE");
     }
