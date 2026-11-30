@@ -73,6 +73,20 @@ public class Unit {
         }
     }
 
+    /**
+     * The same rule as {@link #assertAvailable}, as a yes/no answer: in service and free on every
+     * day from {@code start} to {@code end}. Used by the catalogue's availability filter, so the
+     * list and the booking can never disagree about what "free" means.
+     */
+    public boolean isAvailable(LocalDate start, LocalDate end, LocalDate today, Collection<Reservation> existing) {
+        try {
+            assertAvailable(start, end, today, existing);
+            return true;
+        } catch (DomainRuleViolation busy) {
+            return false;
+        }
+    }
+
     public Long getId() { return id; }
     public String getPublicId() { return publicId; }
     public String getAssetTag() { return assetTag; }

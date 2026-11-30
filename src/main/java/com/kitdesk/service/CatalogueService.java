@@ -3,6 +3,8 @@ package com.kitdesk.service;
 import com.kitdesk.domain.CategoryCode;
 import com.kitdesk.domain.DomainRuleViolation;
 import com.kitdesk.domain.EquipmentModel;
+import com.kitdesk.domain.Reservation;
+import com.kitdesk.domain.Unit;
 import com.kitdesk.repository.CategoryRepository;
 import com.kitdesk.repository.EquipmentModelRepository;
 import com.kitdesk.repository.ReservationRepository;
@@ -12,6 +14,7 @@ import com.kitdesk.service.Views.ModelView;
 import com.kitdesk.service.Views.UnitView;
 import java.time.Clock;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.List;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -55,11 +58,43 @@ public class CatalogueService {
      * @throws DomainRuleViolation NOT_FOUND if no model has this id
      */
     public List<UnitView> listUnits(String modelId) {
+        return listUnits(modelId, null, null);
+    }
+
+    /**
+     * Same, optionally keeping only the units that could be booked for every day from
+     * {@code availableFrom} to {@code availableTo}: in service and not occupied
+     * ({@link Unit#isAvailable}, the rule booking uses). Both dates or neither; the range must be
+     * one a booking could have (today or later, at most 10 days). Without dates the answer is
+     * exactly what it was before the filter existed.
+     *
+     * @throws DomainRuleViolation INVALID_REQUEST for one date alone or a range no booking could have
+     */
+    public List<UnitView> listUnits(String modelId, LocalDate availableFrom, LocalDate availableTo) {
+        LocalDate today = LocalDate.now(clock);
+        boolean filter = availableFrom != null || availableTo != null;
+        if (filter) {
+            if (availableFrom == null || availableTo == null) {
+                throw new DomainRuleViolation(ErrorCatalog.INVALID_REQUEST,
+                        "Send availableFrom and availableTo together, or neither.");
+            }
+            try {
+                Reservation.checkWindow(availableFrom, availableTo, today);
+            } catch (DomainRuleViolation e) {
+                throw new DomainRuleViolation(ErrorCatalog.INVALID_REQUEST, e.getMessage()
+                        .replace("startDate", "availableFrom").replace("endDate", "availableTo")
+                        .replace("A reservation covers", "The range can cover"));
+            }
+        }
         EquipmentModel model = models.findByPublicId(modelId).orElseThrow(
                 () -> new DomainRuleViolation(ErrorCatalog.NOT_FOUND, "No model has the id " + modelId + "."));
-        LocalDate today = LocalDate.now(clock);
-        return units.findByModelOrderByAssetTagAsc(model).stream()
-                .map(u -> UnitView.of(u, reservations.findActiveByUnit(u), today))
-                .toList();
+        List<UnitView> result = new ArrayList<>();
+        for (Unit u : units.findByModelOrderByAssetTagAsc(model)) {
+            List<Reservation> active = reservations.findActiveByUnit(u);
+            if (!filter || u.isAvailable(availableFrom, availableTo, today, active)) {
+                result.add(UnitView.of(u, active, today));
+            }
+        }
+        return result;
     }
 }
