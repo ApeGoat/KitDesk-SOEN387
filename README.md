@@ -98,11 +98,12 @@ Real values go in `.env`, which is git-ignored. Never commit secrets.
 Booking and cancelling write an email row to the `notifications` table **in the same transaction** as the change. Nothing is sent during the request. A background worker (`OutboxWorker`, every 5 seconds) sends due emails through Resend:
 
 - **No duplicates:** each email's id (`ntf_…`) is sent as Resend's `Idempotency-Key` on every attempt, so a retry after a lost reply can't send it twice. Workers lock the row they send and skip rows someone else holds.
-- **Stability:** 5-second timeout per attempt; a failed attempt is retried after 1, 2, 4, 8 and 16 minutes (6 attempts). A refusal that can't change (bad address, bad key) isn't retried.
+- **Stability:** 5-second timeout per attempt; a failed attempt is retried after 1, 2, 4, 8 and 16 minutes (6 attempts). An email Resend can never accept (bad address) isn't retried.
+- **Circuit breaker for setup problems:** if Resend refuses *us* rather than the email (bad or revoked API key, unverified sender, quota used up), the worker stops calling it for a minute at a time. Emails keep their attempts and stay `PENDING`, and once the setup is fixed the queue drains on its own.
 - **When it fails for good:** the email is `FAILED`, the booking stays as it is, and staff see it in `GET /notifications` and can send it again with `POST /notifications/{id}/retry`.
 - Every log line about sending an email carries the correlation id of the request that queued it.
 
-To demo it: set `RESEND_API_KEY` in `.env`, and `RESEND_REDIRECT_TO` to the address of your Resend account (the test sender only delivers there). The `demo` profile retries after 5, 10, 20… seconds instead of minutes. To show a failure, set `RESEND_BASE_URL=http://localhost:9` and restart: emails retry, then turn `FAILED` and appear in the staff list.
+To demo it: set `RESEND_API_KEY` in `.env`, and `RESEND_REDIRECT_TO` to the address of your Resend account (the test sender only delivers there). The `demo` profile retries after 5, 10, 20… seconds instead of minutes, and retries a refused key every 10 seconds. To show a failure, set `RESEND_BASE_URL=http://localhost:9` and restart: emails retry, then turn `FAILED` and appear in the staff list.
 
 ## Demo accounts
 
