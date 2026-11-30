@@ -14,6 +14,7 @@ public class DomainRuleViolation extends RuntimeException {
     public static final String UNIT_UNAVAILABLE = "UNIT_UNAVAILABLE";
     public static final String INVALID_RESERVATION_STATE = "INVALID_RESERVATION_STATE";
     public static final String CATEGORY_LIMIT_REACHED = "CATEGORY_LIMIT_REACHED";
+    public static final String NOTIFICATION_NOT_RETRYABLE = "NOTIFICATION_NOT_RETRYABLE";
 
     private final String code;
 
