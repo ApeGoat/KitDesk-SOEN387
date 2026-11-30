@@ -76,6 +76,13 @@ public final class FakeResend implements AutoCloseable {
         return this;
     }
 
+    /** The next request gets this status and a Resend error body with this error name. */
+    public FakeResend answerNamed(int status, String name, String message) {
+        script.add(new Scripted(status, "{\"statusCode\":" + status + ",\"name\":\"" + name
+                + "\",\"message\":\"" + message + "\"}", 0));
+        return this;
+    }
+
     /** The next request gets no answer for this long (then a success). */
     public FakeResend hang(long millis) {
         script.add(new Scripted(200, "{\"id\":\"re_late\"}", millis));

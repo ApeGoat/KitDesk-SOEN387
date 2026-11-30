@@ -123,15 +123,25 @@ public class Notification {
      * @return true if the email is now FAILED
      */
     public boolean recordFailure(String error, boolean permanent, RetrySchedule schedule, Instant now) {
+        return recordFailure(error, permanent, schedule, now, now);
+    }
+
+    /**
+     * Same, with the wait counted from {@code waitFrom} instead of the moment of failure. The
+     * worker passes the start of its run, so "retry in 5 s" lands exactly on a later run
+     * instead of just missing it.
+     */
+    public boolean recordFailure(String error, boolean permanent, RetrySchedule schedule, Instant attemptedAt,
+                                 Instant waitFrom) {
         requirePending("record a failed attempt for");
         this.attemptCount++;
-        this.lastAttemptAt = now;
+        this.lastAttemptAt = attemptedAt;
         this.lastError = error;
         if (permanent || attemptCount >= schedule.maxAttempts()) {
             this.status = NotificationStatus.FAILED;
             return true;
         }
-        this.nextAttemptAt = now.plus(schedule.delayAfter(attemptCount));
+        this.nextAttemptAt = waitFrom.plus(schedule.delayAfter(attemptCount));
         return false;
     }
 

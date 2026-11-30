@@ -3,26 +3,33 @@ package com.kitdesk.api;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.kitdesk.repository.NotificationRepository;
+import com.kitdesk.service.EmailSender;
 import com.kitdesk.service.OutboxWorker;
 import com.kitdesk.support.ApiTestBase;
 import com.kitdesk.support.Concurrently;
 import com.kitdesk.support.FakeResend;
+import java.time.Clock;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.transaction.PlatformTransactionManager;
 
 /**
  * The email outbox end to end: bookings and cancels queue emails in their own transaction, the
  * worker sends them to a fake Resend, and failures are retried, given up on, and retried by staff.
  * The worker is called directly (its schedule is off in tests). Retries are due at once here
- * (no wait between attempts), with 3 attempts and a 1-second timeout.
+ * (no wait between attempts), with 3 attempts and a 1-second timeout, and a refused key pauses
+ * the worker for no time at all (the pause itself is tested with a worker of its own).
  */
 class OutboxApiTest extends ApiTestBase {
 
@@ -40,6 +47,7 @@ class OutboxApiTest extends ApiTestBase {
         registry.add("kitdesk.resend.timeout", () -> "PT1S");
         registry.add("kitdesk.outbox.max-attempts", () -> "3");
         registry.add("kitdesk.outbox.first-retry-delay", () -> "PT0S");
+        registry.add("kitdesk.outbox.pause-after-refusal", () -> "PT0S");
     }
 
     @AfterAll
@@ -133,6 +141,9 @@ class OutboxApiTest extends ApiTestBase {
         assertThat(waiting.get("status")).isEqualTo("PENDING");
         assertThat(waiting.get("attempt_count")).isEqualTo(1);
         assertThat((String) waiting.get("last_error")).contains("503");
+        // The wait is counted from the start of the run, before the attempt was made
+        assertThat(((java.sql.Timestamp) waiting.get("next_attempt_at")).toInstant())
+                .isBefore(((java.sql.Timestamp) waiting.get("last_attempt_at")).toInstant());
 
         OutboxWorker.Run second = worker.sendDue();
         assertThat(second.sent()).isEqualTo(1);
@@ -205,10 +216,117 @@ class OutboxApiTest extends ApiTestBase {
     }
 
     @Test
-    void aBadApiKeyIsPermanent() {
+    void aRefusedApiKeyPausesTheOutboxAndNoEmailLosesAnAttempt() {
         RESEND.answer(401, "API key is invalid");
         book(ALICE, "CAM-R5-01", 1, 3);
+        book(BOB, "CAM-R5-02", 1, 3);
+        book("student01@kitdesk.test", "CAM-R5-03", 1, 3);
+
+        OutboxWorker.Run refused = worker.sendDue();
+
+        assertThat(refused.paused()).isTrue();
+        assertThat(refused.total()).isZero();
+        assertThat(RESEND.received()).hasSize(1);   // stopped after the first refusal
+        assertThat(count("SELECT count(*) FROM notifications WHERE status = 'PENDING' AND attempt_count = 0"))
+                .isEqualTo(3);
+
+        // The key is fixed: everything goes out, nobody had to retry anything by hand.
+        OutboxWorker.Run fixed = worker.sendDue();
+        assertThat(fixed.sent()).isEqualTo(3);
+        assertThat(count("SELECT count(*) FROM notifications WHERE status = 'SENT'")).isEqualTo(3);
+    }
+
+    @Test
+    void theTestSenderRefusingOtherAddressesAlsoPauses() {
+        RESEND.answer(403, "You can only send testing emails to your own email address");
+        book(ALICE, "CAM-R5-01", 1, 3);
+        assertThat(worker.sendDue().paused()).isTrue();
+        assertThat(onlyNotification().get("status")).isEqualTo("PENDING");
+    }
+
+    @Test
+    void theSameKeyWithAnotherEmailFailsAtOnce() {
+        RESEND.answerNamed(409, "invalid_idempotent_request", "Same key, different payload");
+        book(ALICE, "CAM-R5-01", 1, 3);
         assertThat(worker.sendDue().failed()).isEqualTo(1);
+        assertThat(onlyNotification().get("attempt_count")).isEqualTo(1);
+    }
+
+    @Test
+    void theSameKeyStillInProgressIsRetried() {
+        RESEND.answerNamed(409, "concurrent_idempotent_requests", "Same key is being processed");
+        book(ALICE, "CAM-R5-01", 1, 3);
+        assertThat(worker.sendDue().retryLater()).isEqualTo(1);
+        assertThat(onlyNotification().get("status")).isEqualTo("PENDING");
+    }
+
+    // --- the worker on its own, with a stand-in sender ------------------------------------
+
+    @Autowired
+    NotificationRepository notifications;
+
+    @Autowired
+    PlatformTransactionManager transactions;
+
+    /** A worker with its own sender and a 1-hour pause after a refusal. */
+    private OutboxWorker workerWith(EmailSender sender) {
+        return new OutboxWorker(notifications, sender, 3, Duration.ZERO, 20, Duration.ofHours(1),
+                transactions, Clock.systemUTC());
+    }
+
+    @Test
+    void whilePausedTheWorkerDoesntCallTheProviderAtAll() {
+        book(ALICE, "CAM-R5-01", 1, 3);
+        AtomicInteger calls = new AtomicInteger();
+        OutboxWorker paused = workerWith(stubSender(email -> {
+            calls.incrementAndGet();
+            return new EmailSender.Failed("Resend answered 401", EmailSender.FailureKind.PROVIDER_REFUSED);
+        }));
+
+        assertThat(paused.sendDue().paused()).isTrue();
+        assertThat(paused.sendDue().paused()).isTrue();
+        assertThat(paused.sendDue().paused()).isTrue();
+
+        assertThat(calls).hasValue(1);   // only the first run called; the next two waited
+        assertThat(onlyNotification().get("attempt_count")).isEqualTo(0);
+    }
+
+    @Test
+    void aSenderThatThrowsCountsAsAFailedAttemptAndDoesntBlockTheQueue() {
+        Resp first = book(ALICE, "CAM-R5-01", 1, 3);
+        book(BOB, "CAM-R5-02", 1, 3);
+        String badId = jdbc.queryForObject(
+                "SELECT n.public_id FROM notifications n JOIN reservations r ON r.id = n.reservation_id "
+                        + "WHERE r.public_id = ?", String.class, first.text("id"));
+        OutboxWorker w = workerWith(stubSender(email -> {
+            if (email.idempotencyKey().equals(badId)) {
+                throw new IllegalArgumentException("bad header value");
+            }
+            return new EmailSender.Accepted("re_ok");
+        }));
+
+        OutboxWorker.Run run = w.sendDue();
+
+        assertThat(run.sent()).isEqualTo(1);
+        assertThat(run.retryLater()).isEqualTo(1);
+        Map<String, Object> bad = jdbc.queryForMap("SELECT * FROM notifications WHERE public_id = ?", badId);
+        assertThat(bad.get("status")).isEqualTo("PENDING");
+        assertThat(bad.get("attempt_count")).isEqualTo(1);
+        assertThat((String) bad.get("last_error")).contains("bad header value");
+    }
+
+    private static EmailSender stubSender(java.util.function.Function<EmailSender.OutgoingEmail, EmailSender.Result> send) {
+        return new EmailSender() {
+            @Override
+            public boolean isConfigured() {
+                return true;
+            }
+
+            @Override
+            public Result send(OutgoingEmail email) {
+                return send.apply(email);
+            }
+        };
     }
 
     @Test

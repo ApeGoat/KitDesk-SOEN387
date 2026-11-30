@@ -99,4 +99,14 @@ class NotificationTest {
         n.markSent("re_1", NOW.plusSeconds(601));
         assertThatThrownBy(() -> n.retryByStaff(NOW.plusSeconds(700))).isInstanceOf(DomainRuleViolation.class);
     }
+
+    @Test
+    void theWaitCanBeCountedFromTheStartOfTheRun() {
+        Notification n = queued();
+        Instant runStart = NOW;
+        Instant failedAt = NOW.plusMillis(55);
+        n.recordFailure("timeout", false, SIX_TRIES, failedAt, runStart);
+        assertThat(n.getLastAttemptAt()).isEqualTo(failedAt);
+        assertThat(n.getNextAttemptAt()).isEqualTo(NOW.plus(Duration.ofMinutes(1)));
+    }
 }

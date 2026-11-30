@@ -26,10 +26,17 @@ import org.springframework.stereotype.Component;
  *   <li><b>Idempotency</b>: every request carries {@code Idempotency-Key} = the email's id. Resend
  *       keeps keys for 24 hours and answers a repeat with the first email instead of sending a
  *       second one; all of our retries finish well inside that window.</li>
- *   <li><b>Which failures are worth retrying</b>: a timeout, no connection, 429 (rate limited),
- *       409 (Resend is still handling the same key) and 5xx may work later. Any other 4xx means
- *       Resend refused the request itself (bad address, bad API key, unverified sender), which
- *       sending it again won't fix, so it is permanent.</li>
+ *   <li><b>What a failure means</b> (Resend's error names, from its error docs):
+ *     <ul>
+ *       <li>Retry this email later: a timeout, no connection, 5xx, 429 rate limiting, and 409
+ *           {@code concurrent_idempotent_requests} (Resend is still handling the same key).</li>
+ *       <li>The provider refuses every email (our setup or account, not this email): 401 and 403
+ *           (bad or revoked key, unverified sender, test sender used for someone else) and the
+ *           daily or monthly quota. The worker pauses and the email waits, attempts unchanged.</li>
+ *       <li>Permanent for this email: any other 4xx (bad address, bad field), and 409
+ *           {@code invalid_idempotent_request} (the same key came back with a different email,
+ *           which Resend will refuse for 24 hours).</li>
+ *     </ul></li>
  * </ul>
  * The API key comes from the environment ({@code RESEND_API_KEY}) and is never logged.
  */
@@ -78,19 +85,19 @@ public class ResendEmailSender implements EmailSender {
                     .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(payload(email))))
                     .build();
         } catch (JsonProcessingException e) {
-            return new Failed("Could not build the request: " + e.getOriginalMessage(), true);
+            return new Failed("Could not build the request: " + e.getOriginalMessage(), FailureKind.PERMANENT);
         }
         HttpResponse<String> response;
         try {
             response = http.send(request, HttpResponse.BodyHandlers.ofString());
         } catch (HttpTimeoutException e) {
-            return new Failed("Resend did not answer within " + timeout.toSeconds() + " s", false);
+            return new Failed("Resend did not answer within " + timeout.toSeconds() + " s", FailureKind.RETRY);
         } catch (IOException e) {
             return new Failed("Could not reach Resend: " + e.getClass().getSimpleName()
-                    + (e.getMessage() == null ? "" : " " + e.getMessage()), false);
+                    + (e.getMessage() == null ? "" : " " + e.getMessage()), FailureKind.RETRY);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            return new Failed("Interrupted while sending", false);
+            return new Failed("Interrupted while sending", FailureKind.RETRY);
         }
         return interpret(response.statusCode(), response.body());
     }
@@ -121,13 +128,31 @@ public class ResendEmailSender implements EmailSender {
             String id = readField(body, "id");
             return new Accepted(id == null ? "unknown" : id);
         }
+        String name = readField(body, "name");
         String message = readField(body, "message");
-        String error = "Resend answered " + status + (message == null ? "" : ": " + message);
+        String error = "Resend answered " + status + (name == null ? "" : " " + name)
+                + (message == null ? "" : ": " + message);
         if (error.length() > MAX_ERROR_LENGTH) {
             error = error.substring(0, MAX_ERROR_LENGTH);
         }
-        boolean worthRetrying = status == 409 || status == 429 || status >= 500;
-        return new Failed(error, !worthRetrying);
+        return new Failed(error, kindOf(status, name));
+    }
+
+    static FailureKind kindOf(int status, String name) {
+        if (status >= 500) {
+            return FailureKind.RETRY;
+        }
+        if (status == 401 || status == 403) {
+            return FailureKind.PROVIDER_REFUSED;
+        }
+        if (status == 429) {
+            boolean quota = "daily_quota_exceeded".equals(name) || "monthly_quota_exceeded".equals(name);
+            return quota ? FailureKind.PROVIDER_REFUSED : FailureKind.RETRY;
+        }
+        if (status == 409) {
+            return "invalid_idempotent_request".equals(name) ? FailureKind.PERMANENT : FailureKind.RETRY;
+        }
+        return FailureKind.PERMANENT;
     }
 
     private String readField(String body, String field) {

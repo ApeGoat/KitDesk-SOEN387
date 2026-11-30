@@ -19,12 +19,22 @@ public interface EmailSender {
     record Accepted(String providerId) implements Result {
     }
 
-    /**
-     * The attempt failed. {@code permanent} means trying again can't help (the provider refused the
-     * request itself, e.g. a bad address or API key); otherwise it may work later (timeout,
-     * provider down, rate limited).
-     */
-    record Failed(String error, boolean permanent) implements Result {
+    /** Why an attempt failed, which decides what happens to the email. */
+    enum FailureKind {
+        /** May work later (timeout, provider down, rate limited): retry this email after a wait. */
+        RETRY,
+        /** This email can never be sent as it is (bad address, changed payload): FAILED at once. */
+        PERMANENT,
+        /**
+         * The provider refuses <em>every</em> email until someone fixes our setup or the quota
+         * resets (bad API key, unverified sender, quota used up). Not this email's fault: it keeps
+         * its attempts and stays PENDING, and the worker pauses.
+         */
+        PROVIDER_REFUSED
+    }
+
+    /** The attempt failed, for the given kind of reason. */
+    record Failed(String error, FailureKind kind) implements Result {
     }
 
     /** False when no provider is set up (no API key): the worker then leaves emails PENDING. */
