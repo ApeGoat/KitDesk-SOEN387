@@ -23,6 +23,7 @@ public final class ErrorCatalog {
     public static final String CATEGORY_LIMIT_REACHED = "CATEGORY_LIMIT_REACHED";
     public static final String INVALID_RESERVATION_STATE = "INVALID_RESERVATION_STATE";
     public static final String RESERVATION_VERSION_MISMATCH = "RESERVATION_VERSION_MISMATCH";
+    public static final String NOTIFICATION_NOT_RETRYABLE = "NOTIFICATION_NOT_RETRYABLE";
     public static final String IDEMPOTENCY_KEY_REQUIRED = "IDEMPOTENCY_KEY_REQUIRED";
     public static final String IDEMPOTENCY_KEY_REUSED = "IDEMPOTENCY_KEY_REUSED";
     public static final String VERSION_REQUIRED = "VERSION_REQUIRED";
@@ -43,6 +44,7 @@ public final class ErrorCatalog {
             Map.entry(CATEGORY_LIMIT_REACHED, 409),
             Map.entry(INVALID_RESERVATION_STATE, 409),
             Map.entry(RESERVATION_VERSION_MISMATCH, 409),
+            Map.entry(NOTIFICATION_NOT_RETRYABLE, 409),
             Map.entry(IDEMPOTENCY_KEY_REQUIRED, 422),
             Map.entry(IDEMPOTENCY_KEY_REUSED, 422),
             Map.entry(VERSION_REQUIRED, 428),

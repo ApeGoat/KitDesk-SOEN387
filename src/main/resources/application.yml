@@ -31,6 +31,20 @@ kitdesk:
     expiry-cron: "0 5 0 * * *"       # 00:05 every day
     reassign-cron: "0 0 * * * *"     # every hour
     key-cleanup-cron: "0 30 * * * *" # every hour, at half past
+  # The email outbox: OutboxWorker sends PENDING emails in the background.
+  outbox:
+    cron: "*/5 * * * * *"      # look for due emails every 5 seconds
+    max-attempts: 6            # first try + 5 retries
+    first-retry-delay: PT1M    # then 2, 4, 8, 16 minutes: all done in about 31 minutes
+    batch-size: 20             # emails per run, at most
+  # Resend, the email API. With no API key the app still runs; emails just stay PENDING.
+  resend:
+    api-key: ${RESEND_API_KEY:}
+    from: ${RESEND_FROM:Kit Desk <onboarding@resend.dev>}
+    base-url: ${RESEND_BASE_URL:https://api.resend.com}
+    # Demo only: send every email to this address instead (Resend's test sender can only reach you).
+    redirect-to: ${RESEND_REDIRECT_TO:}
+    timeout: PT5S              # per attempt: connecting, and the whole request
 
 server:
   port: ${PORT:8080}
