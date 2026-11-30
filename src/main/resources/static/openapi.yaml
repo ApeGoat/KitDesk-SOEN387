@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Kit Desk API
-  version: 1.2.0
+  version: 1.2.1
   description: |
     Booking API for a campus camera and sound equipment desk. All operations
     require a bearer token except login and the health checks.
@@ -128,6 +128,29 @@ info:
       reservation with `GET /reservations/{reservationId}` and, if the
       change is still wanted, send a new request with a new key.
 
+    ## Email notifications
+    The service emails students through an outside provider (Resend).
+    Sending never happens during a request, so a slow or failing provider
+    never slows down or fails a booking.
+    - `createReservation` queues a `CONFIRMATION` email and
+      `cancelReservation` queues a `CANCELLATION` email (whether the student
+      or staff cancelled). The email is queued in the same transaction as
+      the change: it exists if and only if the change happened. A replayed
+      request (same `Idempotency-Key`) queues nothing new. The reminder
+      types in `Notification.type` are reserved; nothing sends them yet.
+    - A background worker sends each email, up to 6 attempts: right away,
+      then after 1, 2, 4, 8 and 16 minutes. Every attempt of one email is
+      the same request, sent with the notification's `id` as the provider's
+      idempotency key, so a retry never delivers it twice.
+    - A temporary failure (timeout, provider error, rate limit) is retried.
+      A failure the email itself causes (an address the provider refuses)
+      makes it `FAILED` at once. If the provider refuses the service's own
+      setup (credentials, sender, quota), emails stay `PENDING` with their
+      attempts unchanged and sending resumes once that is fixed.
+    - An email that ends up `FAILED` never changes its reservation: the
+      booking stands. Staff find it with `listNotifications` and can send it
+      again with `retryNotification`.
+
     ## Evolution
     - Minor versions (1.x) make only additive changes: new operations, new
       optional request parameters, new response fields and new error codes.
@@ -141,6 +164,8 @@ info:
       - 1.2.0: optional `availableFrom` / `availableTo` filter on
         `GET /models/{modelId}/units`. A client that doesn't send them gets
         exactly the 1.1.0 response.
+      - 1.2.1: wording only. The "Email notifications" section, and which
+        operations queue which email.
     - A breaking change is published under a new path prefix (`/v2`). The
       old version keeps working for an announced period, and its responses
       carry `Deprecation` and `Sunset` headers until it is removed.
@@ -363,6 +388,9 @@ paths:
         overdue gear, and the booking must not take the student past the
         category's `rentalLimit` of active rentals on any day of the range.
 
+        A successful booking queues a `CONFIRMATION` email to the student
+        (see "Email notifications"); the response doesn't wait for it.
+
         NOT safe and not naturally idempotent: sending it twice would book
         twice, which is why the `Idempotency-Key` header is required. See
         "Idempotency" in the API description for replay, retention and the
@@ -455,7 +483,8 @@ paths:
         `endDate`. A student may cancel only their own reservations; staff
         may cancel any student's (for example, when the unit is broken). A
         reservation that has been picked up, returned, cancelled or expired
-        cannot be cancelled.
+        cannot be cancelled. A successful cancel queues a `CANCELLATION`
+        email to the student (see "Email notifications").
 
         NOT safe and not naturally idempotent: a second cancel would fail on
         state or version. The `Idempotency-Key` makes retries safe, and the
@@ -645,8 +674,10 @@ paths:
       summary: Retry a failed email notification
       description: |
         Staff-only. Requests another send attempt for a notification in
-        `FAILED` status. The notification moves to `PENDING` and the call
-        returns 202 before the email is sent.
+        `FAILED` status. The notification moves to `PENDING` with
+        `attemptCount` back at 0 (a fresh set of 6 attempts), and the call
+        returns 202 before the email is sent. `lastError` keeps the previous
+        error until the next attempt.
 
         Not safe. Repeats are detected by status rather than by an
         idempotency key: a second call while the notification is `PENDING`,
@@ -1084,6 +1115,9 @@ components:
           examples: [res_8f3a]
         type:
           type: string
+          description: |
+            `CONFIRMATION` (booked) and `CANCELLATION` (cancelled) are sent
+            today. The three reminder types are reserved for a later version.
           enum:
             [
               CONFIRMATION,

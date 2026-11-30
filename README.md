@@ -32,7 +32,19 @@ Java 21 · Spring Boot 3.5 · PostgreSQL 16 · Flyway · JPA/Hibernate · JWT (H
 
 ## The contract
 
-The API contract is [`src/main/resources/static/openapi.yaml`](src/main/resources/static/openapi.yaml) (OpenAPI 3.1). It is the source of truth: the code is built to match it, and Swagger UI displays this file rather than a generated one.
+The API contract is [`src/main/resources/static/openapi.yaml`](src/main/resources/static/openapi.yaml) (OpenAPI 3.1, version 1.2.1). It is the source of truth: the code is built to match it, and Swagger UI displays this file rather than a generated one.
+
+- **Error model:** every error is `{code, message, correlationId}`, and every `code` is listed with its HTTP status in the contract's `x-error-catalog`.
+- **Evolution:** 1.x versions only add things. The "Evolution" section of the contract lists each change; the backward-compatible change is 1.2.0's optional `availableFrom`/`availableTo` filter on `GET /models/{modelId}/units`. A 1.1.0 client that doesn't send them gets exactly the same answer as before.
+- **Conformance:** the test suite checks every request it sends and every response it gets against this file (see [Tests](#tests)).
+
+## How it stays correct
+
+- **Layers:** controllers (`api/`) only translate HTTP. Rules about one record live in the entities (`domain/`), rules across records and who may do what in the services (`service/`), and SQL, row locks and version checks in `repository/`.
+- **Concurrency (the contended resource is a unit's calendar):** a booking locks the student's row, then the unit's row (`SELECT … FOR UPDATE`, always in that order), so two bookings of the same unit or by the same student run one after the other. A PostgreSQL exclusion constraint refuses overlapping active bookings of one unit even if the code had a bug. Cancel, pickup and return use optimistic version checks (`If-Match-Version`).
+- **Authentication and authorization:** HS256 JWTs, verified on every request; the caller's id and role come only from the token. The services check per-user access (a student only sees and changes their own bookings; pickup, return and the email list are staff-only).
+- **Safe retries:** `Idempotency-Key` on booking, cancel, pickup and return: the result is saved in the same transaction as the change and replayed for a repeat.
+- **Foreign service:** emails go through an outbox and a background worker (see [Emails](#emails-the-outbox)), with a timeout, retries with backoff, and a pause when Resend refuses our setup.
 
 ## Project layout
 
@@ -47,7 +59,9 @@ src/main/java/com/kitdesk/
 src/main/resources/
   application.yml          Settings, all overridable by environment variables
   static/openapi.yaml      The API contract
-  db/migration/            Flyway migrations, run in order on startup
+  static/app/              The test front end (HTML, CSS, JavaScript)
+  db/migration/            Flyway migrations, run in order on startup (V1 schema ... V5 email outbox)
+  db/demo/                 Demo accounts, loaded only with the "demo" profile
 ```
 
 ## Running it
@@ -55,7 +69,7 @@ src/main/resources/
 You need Docker. Nothing else has to be installed.
 
 ```bash
-cp .env.example .env        # then set the password and JWT_SECRET in .env
+cp .env.example .env        # then set DB_PASSWORD and JWT_SECRET (and the RESEND_ values for email)
 docker compose up --build
 ```
 
@@ -63,7 +77,7 @@ docker compose up --build
 - Test front end: http://localhost:8080/app/
 - Swagger UI (shows the contract): http://localhost:8080/swagger-ui.html
 - Contract file: http://localhost:8080/openapi.yaml
-- Health: http://localhost:8080/health/live and http://localhost:8080/health/ready
+- Health: http://localhost:8080/health/live (the app is up) and http://localhost:8080/health/ready (it can reach the database; 503 if not)
 
 The database is stored in a Docker volume, so data survives restarts. To start from a clean database: `docker compose down -v`.
 
@@ -77,7 +91,11 @@ Start only the database with `docker compose up -d db`, then run `JWT_SECRET=<32
 ./mvnw test
 ```
 
-Tests start their own throwaway PostgreSQL 16 container, so Docker must be running. They include HTTP tests of every endpoint and the race tests: 50 students booking one unit at once (exactly one wins), and one student sending 5 lens bookings at once (gets 2). Both run once with the app's locks and once with the locks swapped out inside the test, to show what the database still guarantees on its own. Every HTTP test also checks its responses (and any request the service accepted) against `openapi.yaml`, so the suite doubles as the contract conformance check.
+Tests start their own throwaway PostgreSQL 16 container, so Docker must be running. They include HTTP tests of every endpoint and the race tests: 50 students booking one unit at once (exactly one wins), and one student sending 5 lens bookings at once (gets 2). Both run once with the app's locks and once with the locks swapped out inside the test, to show what the database still guarantees on its own. To run only the race tests:
+
+```bash
+./mvnw test -Dtest='ReservationRace*'
+``` Every HTTP test also checks its responses (and any request the service accepted) against `openapi.yaml`, so the suite doubles as the contract conformance check.
 
 ## Configuration
 
