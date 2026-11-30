@@ -8,7 +8,7 @@ Kit Desk is a back-end booking service for a campus camera and sound gear desk. 
 
 ## Features
 
-Everything below works except the emails, which come after the milestone. The notification endpoints in the contract are not built yet for the same reason.
+Everything below works. Of the email types in the contract, the confirmation and cancellation emails are sent today; the reminders are not.
 
 - Browse categories, models and individual units
 - Book a specific unit for up to 10 days
@@ -22,7 +22,7 @@ Everything below works except the emails, which come after the milestone. The no
 - Login with JWT; students only ever see their own reservations
 - Idempotency keys on booking, cancel, pickup and return, so a retried request never applies twice
 - No double-booking under concurrent requests (row locks in the service + a database rule)
-- Confirmation and reminder emails via Resend, sent from an outbox by a background worker
+- Confirmation and cancellation emails via Resend, queued in an outbox in the same transaction as the booking and sent by a background worker, with retries and backoff; emails that fail for good wait in a staff list to be retried
 
 ## Tech stack
 
@@ -41,6 +41,7 @@ src/main/java/com/kitdesk/
   service/      Use cases, rules across many records, access rules, transactions and lock order, idempotency, scheduled jobs
   domain/       Entities and the rules about one record's own data (10-day window, availability, status changes)
   repository/   Database access: queries, row locks, version checks
+  integration/  Calls to services we don't own: Resend (email). Used only by the outbox worker
 src/main/resources/
   application.yml          Settings, all overridable by environment variables
   static/openapi.yaml      The API contract
@@ -85,8 +86,23 @@ Tests start their own throwaway PostgreSQL 16 container, so Docker must be runni
 | `JWT_SECRET` | Signs login tokens. At least 32 characters; the app won't start without it | none (required) |
 | `KITDESK_TIMEZONE` | Time zone that decides what "today" is for booking rules | `America/Toronto` |
 | `PORT` | HTTP port | `8080` |
+| `RESEND_API_KEY` | Resend API key. Empty: the app runs, emails stay `PENDING` | empty |
+| `RESEND_FROM` | Sender address | `Kit Desk <onboarding@resend.dev>` |
+| `RESEND_REDIRECT_TO` | Demo only: send every email to this address instead | empty |
+| `RESEND_BASE_URL` | Resend's address (point it somewhere dead to demo a failure) | `https://api.resend.com` |
 
 Real values go in `.env`, which is git-ignored. Never commit secrets.
+
+## Emails (the outbox)
+
+Booking and cancelling write an email row to the `notifications` table **in the same transaction** as the change. Nothing is sent during the request. A background worker (`OutboxWorker`, every 5 seconds) sends due emails through Resend:
+
+- **No duplicates:** each email's id (`ntf_…`) is sent as Resend's `Idempotency-Key` on every attempt, so a retry after a lost reply can't send it twice. Workers lock the row they send and skip rows someone else holds.
+- **Stability:** 5-second timeout per attempt; a failed attempt is retried after 1, 2, 4, 8 and 16 minutes (6 attempts). A refusal that can't change (bad address, bad key) isn't retried.
+- **When it fails for good:** the email is `FAILED`, the booking stays as it is, and staff see it in `GET /notifications` and can send it again with `POST /notifications/{id}/retry`.
+- Every log line about sending an email carries the correlation id of the request that queued it.
+
+To demo it: set `RESEND_API_KEY` in `.env`, and `RESEND_REDIRECT_TO` to the address of your Resend account (the test sender only delivers there). The `demo` profile retries after 5, 10, 20… seconds instead of minutes. To show a failure, set `RESEND_BASE_URL=http://localhost:9` and restart: emails retry, then turn `FAILED` and appear in the staff list.
 
 ## Demo accounts
 
