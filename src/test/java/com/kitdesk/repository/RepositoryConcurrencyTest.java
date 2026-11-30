@@ -63,6 +63,7 @@ class RepositoryConcurrencyTest {
 
     @AfterEach
     void deleteReservations() {
+        jdbc.update("DELETE FROM notifications");
         jdbc.update("DELETE FROM reservations");
     }
 
