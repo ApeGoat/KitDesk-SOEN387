@@ -77,8 +77,15 @@ management:
           include: readinessState,db
 
 logging:
+  structured:
+    format:
+      # One JSON object per log line (Elastic Common Schema), so a log tool can search by field.
+      # Every line written while handling a request carries its "correlationId" field (from the MDC),
+      # and so does every line the outbox worker writes while sending that request's email.
+      console: ${LOG_FORMAT:ecs}
   pattern:
-    # Every log line carries the request's correlation ID.
+    # Only used if structured logging is switched off (LOG_FORMAT=): the plain-text lines then
+    # carry the correlation id in brackets instead.
     level: "%5p [%X{correlationId:-}]"
 
 springdoc:
