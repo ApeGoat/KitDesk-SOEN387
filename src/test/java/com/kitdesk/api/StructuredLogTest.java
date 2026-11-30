@@ -95,4 +95,14 @@ class StructuredLogTest extends ApiTestBase {
         }
         return List.of();
     }
+
+    @Test
+    void healthChecksDontAddRequestLines(CapturedOutput output) throws Exception {
+        String id = UUID.randomUUID().toString();
+        send("GET", "/health/live", null, null, "X-Correlation-Id", id);
+        send("GET", "/categories", token("alice@kitdesk.test"), null, "X-Correlation-Id", id);
+        // Waits for the /categories line, then checks no line was written for the probe.
+        assertThat(linesWith(output, id)).extracting(l -> l.path("url").path("path").asText())
+                .contains("/categories").doesNotContain("/health/live");
+    }
 }

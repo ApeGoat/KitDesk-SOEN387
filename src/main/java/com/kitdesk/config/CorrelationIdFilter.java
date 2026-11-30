@@ -21,7 +21,8 @@ import org.springframework.web.filter.OncePerRequestFilter;
  *
  * <p>It also writes one log line per request when it's done: method, path, status and duration,
  * as fields of the JSON log line as well as in the message. That line is what ties a client's
- * correlation id to what the service did with the request. The query string isn't logged.
+ * correlation id to what the service did with the request. The query string isn't logged, and
+ * health-check requests are logged at DEBUG only.
  */
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE)
@@ -46,7 +47,10 @@ public class CorrelationIdFilter extends OncePerRequestFilter {
             chain.doFilter(request, response);
         } finally {
             long millis = (System.nanoTime() - start) / 1_000_000;
-            log.atInfo()
+            // Health checks are polled every few seconds by whatever runs the app: DEBUG, so
+            // they don't bury the requests that matter.
+            boolean probe = request.getRequestURI().startsWith("/health/");
+            (probe ? log.atDebug() : log.atInfo())
                     .addKeyValue("http.method", request.getMethod())
                     .addKeyValue("url.path", request.getRequestURI())
                     .addKeyValue("http.status", response.getStatus())
