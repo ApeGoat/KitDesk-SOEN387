@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Kit Desk API
-  version: 1.1.0
+  version: 1.2.0
   description: |
     Booking API for a campus camera and sound equipment desk. All operations
     require a bearer token except login and the health checks.
@@ -131,8 +131,16 @@ info:
     ## Evolution
     - Minor versions (1.x) make only additive changes: new operations, new
       optional request parameters, new response fields and new error codes.
-      Planned additions include availability date filters on
-      `GET /models/{modelId}/units` and pagination on the staff lists.
+      A planned addition is pagination on the staff lists.
+    - Changes so far:
+      - 1.1.0: every rule the service enforces written down; optional
+        read-only fields `Unit.inService`, `UnitBooking.occupiedUntil`,
+        `UnitBooking.notReturned`, `Reservation.assetTag` and (staff only)
+        `Reservation.student`; error codes `METHOD_NOT_ALLOWED` and
+        `UNSUPPORTED_MEDIA_TYPE`; staff may cancel any booking.
+      - 1.2.0: optional `availableFrom` / `availableTo` filter on
+        `GET /models/{modelId}/units`. A client that doesn't send them gets
+        exactly the 1.1.0 response.
     - A breaking change is published under a new path prefix (`/v2`). The
       old version keeps working for an announced period, and its responses
       carry `Deprecation` and `Sunset` headers until it is removed.
@@ -242,10 +250,16 @@ paths:
         Returns the physical units belonging to a model and, for each unit,
         the date ranges it is occupied. Only `RESERVED` and `PICKED_UP`
         reservations occupy a unit, so only those are listed. Out-of-service
-        units are listed too, marked `inService: false`. Availability
-        date filters are intentionally not included yet; they
-        are planned as an optional, additive parameter in a later minor
-        version. Safe: calling this changes nothing.
+        units are listed too, marked `inService: false`. Safe: calling this
+        changes nothing.
+
+        **Availability filter (added in 1.2.0).** With `availableFrom` and
+        `availableTo`, only the units that could be booked for every day of
+        that range are returned: in service, and not occupied on any of
+        those days (the same rule `createReservation` applies). The two
+        parameters go together, and the range follows the booking rules
+        (`availableFrom` today or later, at most 10 days). Without them the
+        response is unchanged from 1.1.0.
       operationId: listModelUnits
       parameters:
         - name: modelId
@@ -255,13 +269,36 @@ paths:
           schema:
             type: string
           example: mdl_7c2e
+        - name: availableFrom
+          in: query
+          required: false
+          description: |
+            First day of the range (inclusive). Required if `availableTo`
+            is given. Added in 1.2.0.
+          schema:
+            type: string
+            format: date
+          example: "2026-12-07"
+        - name: availableTo
+          in: query
+          required: false
+          description: |
+            Last day of the range (inclusive). Required if `availableFrom`
+            is given. Added in 1.2.0.
+          schema:
+            type: string
+            format: date
+          example: "2026-12-09"
       responses:
         "200":
-          description: Units returned.
+          description: Units returned (only the available ones when the filter is used).
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/UnitList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+          description: "`INVALID_REQUEST`: only one of `availableFrom` and `availableTo`, a date that isn't `YYYY-MM-DD`, or a range no booking could have (end before start, more than 10 days, or starting before today)."
         "401":
           $ref: "#/components/responses/Unauthorized"
         "404":

@@ -10,7 +10,7 @@ Kit Desk is a back-end booking service for a campus camera and sound gear desk. 
 
 Everything below works. Of the email types in the contract, the confirmation and cancellation emails are sent today; the reminders are not.
 
-- Browse categories, models and individual units
+- Browse categories, models and individual units, optionally only the units free for given dates
 - Book a specific unit for up to 10 days
 - Per-student limits per category on the same days: 1 camera, 2 lenses, 1 light, 2 sound (a camera for week 1 and another for week 3 is fine)
 - Gear that hasn't been returned keeps its unit busy, even past its end date
@@ -22,6 +22,8 @@ Everything below works. Of the email types in the contract, the confirmation and
 - Login with JWT; students only ever see their own reservations
 - Idempotency keys on booking, cancel, pickup and return, so a retried request never applies twice
 - No double-booking under concurrent requests (row locks in the service + a database rule)
+- Structured JSON logs; every line for a request carries its correlation id
+- A test front end at `/app/`
 - Confirmation and cancellation emails via Resend, queued in an outbox in the same transaction as the booking and sent by a background worker, with retries and backoff; emails that fail for good wait in a staff list to be retried
 
 ## Tech stack
@@ -58,6 +60,7 @@ docker compose up --build
 ```
 
 - API: http://localhost:8080
+- Test front end: http://localhost:8080/app/
 - Swagger UI (shows the contract): http://localhost:8080/swagger-ui.html
 - Contract file: http://localhost:8080/openapi.yaml
 - Health: http://localhost:8080/health/live and http://localhost:8080/health/ready
@@ -86,6 +89,7 @@ Tests start their own throwaway PostgreSQL 16 container, so Docker must be runni
 | `JWT_SECRET` | Signs login tokens. At least 32 characters; the app won't start without it | none (required) |
 | `KITDESK_TIMEZONE` | Time zone that decides what "today" is for booking rules | `America/Toronto` |
 | `PORT` | HTTP port | `8080` |
+| `LOG_FORMAT` | Log format: `ecs` = one JSON object per line. Empty = plain text (easier to read live) | `ecs` |
 | `RESEND_API_KEY` | Resend API key. Empty: the app runs, emails stay `PENDING` | empty |
 | `RESEND_FROM` | Sender address | `Kit Desk <onboarding@resend.dev>` |
 | `RESEND_REDIRECT_TO` | Demo only: send every email to this address instead | empty |
@@ -118,9 +122,23 @@ Loaded only with the **`demo` profile**, from `src/main/resources/db/demo/`. Doc
 | `carol@kitdesk.test` | Student | Lapsed subscription (for the 403 demo) |
 | `student01` … `student50@kitdesk.test` | Student | For the concurrency race script |
 
+## Test front end
+
+http://localhost:8080/app/ is a small test client (plain HTML and JavaScript in `src/main/resources/static/app/`). It only calls the API, so every rule is still the service's.
+
+- Log in with the demo buttons. Students pick dates and see only the units free for all of them, book, and cancel. Staff see every booking, pick up, return, and the list of emails that failed for good, with **Retry**.
+- Every answer shows its status, error code and correlation id.
+- **Send last change again (same Idempotency-Key)** repeats the last booking, cancel, pickup or return with the same key: the service answers with the saved result instead of doing it twice.
+- **Call the API with a forged token** swaps the token's role (student ↔ staff) but keeps its signature, and calls a staff-only operation: 401, because the signature no longer matches.
+
+## Logs
+
+Logs are JSON, one object per line (Elastic Common Schema). Each request writes one line when it ends (`http.method`, `url.path`, `http.status`, `durationMs`), and every line written while handling it carries its `correlationId`, the same id the client gets in the `X-Correlation-Id` header and in error bodies. The outbox worker logs under the id of the request that queued the email. To find one request: `docker compose logs app | grep <correlation id>`. Set `LOG_FORMAT=` (empty) for plain text.
+
 ## Trying it in Swagger UI
 
 1. `POST /auth/login` with `{"email": "alice@kitdesk.test", "password": "password"}` and copy the `token`.
 2. Click **Authorize** and paste the token.
 3. Book with `POST /reservations`: send any UUID as `Idempotency-Key`, and a body like `{"unitId": "<an id from GET /models/{modelId}/units>", "startDate": "<today>", "endDate": "<today + 2>"}`.
 4. Cancel, pickup and return also need `If-Match-Version`: the reservation's current `version`.
+5. To see only the units free for some dates (contract 1.2.0): `GET /models/{modelId}/units?availableFrom=2026-12-07&availableTo=2026-12-09`. Without the two dates you get every unit, as in 1.1.0.

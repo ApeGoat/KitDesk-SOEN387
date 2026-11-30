@@ -44,7 +44,11 @@ public class AuthFilter extends OncePerRequestFilter {
                 || path.equals("/openapi.yaml")
                 || path.equals("/swagger-ui.html")
                 || path.startsWith("/swagger-ui/")
-                || path.startsWith("/v3/api-docs");
+                || path.startsWith("/v3/api-docs")
+                // The test front end's static files. The page itself holds no data: every API
+                // call it makes sends the user's token and is checked here like any other client's.
+                || path.equals("/app")
+                || path.startsWith("/app/");
     }
 
     @Override

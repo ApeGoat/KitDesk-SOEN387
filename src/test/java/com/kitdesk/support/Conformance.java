@@ -32,7 +32,7 @@ final class Conformance {
 
     static final Path CONTRACT = Path.of("src/main/resources/static/openapi.yaml");
 
-    private static final Set<String> OUTSIDE_THE_CONTRACT = Set.of("/openapi.yaml", "/swagger-ui", "/v3/api-docs");
+    private static final Set<String> OUTSIDE_THE_CONTRACT = Set.of("/openapi.yaml", "/swagger-ui", "/v3/api-docs", "/app");
 
     private static final OpenApiInteractionValidator VALIDATOR = OpenApiInteractionValidator
             .createForSpecificationUrl(CONTRACT.toAbsolutePath().toUri().toString())
