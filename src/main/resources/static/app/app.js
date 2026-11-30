@@ -131,7 +131,10 @@ function logout() {
 
 // --- student: find and book --------------------------------------------------------------------
 
+let searchRun = 0;   // only the latest search may fill the list (two quick clicks can't mix)
+
 async function searchUnits(quiet = false) {
+  const run = ++searchRun;
   const from = $('from').value;
   const to = $('to').value;
   const category = $('category').value;
@@ -139,11 +142,12 @@ async function searchUnits(quiet = false) {
   target.replaceChildren();
 
   const models = await api('GET', '/models' + (category ? '?category=' + encodeURIComponent(category) : ''), { quiet });
-  if (models.status !== 200) return;
+  if (models.status !== 200 || run !== searchRun) return;
   let anyFree = false;
   for (const model of models.body.models) {
     const path = `/models/${encodeURIComponent(model.id)}/units?availableFrom=${from}&availableTo=${to}`;
     const units = await api('GET', path, { quiet });
+    if (run !== searchRun) return;      // a newer search started meanwhile
     if (units.status !== 200) return;   // e.g. a bad range: the error banner says why
     if (units.body.units.length === 0) continue;
     anyFree = true;
@@ -261,15 +265,29 @@ async function replay() {
 }
 
 /**
- * Changes one character of the token's signature and calls the API with it. The signature no
- * longer matches, so the service refuses it with 401, whatever the token claims to be.
+ * Forges a token: decodes its payload, swaps the role (STUDENT -> STAFF, or back), and keeps the
+ * original signature. The signature no longer matches the payload, so the service must answer
+ * 401, here on a staff-only call. (Accepted, it would answer 200 or 403.)
+ *
+ * The payload is changed rather than the signature's last character: the last base64url
+ * character of an HS256 signature carries 2 unused bits, so some one-character changes there
+ * decode to the very same signature and the "tampered" token would still be valid.
  */
 async function forgedCall() {
-  const parts = state.token.split('.');
-  const sig = parts[2];
-  const last = sig.slice(-1) === 'A' ? 'B' : 'A';
-  parts[2] = sig.slice(0, -1) + last;
-  await api('GET', '/reservations', { token: parts.join('.') });
+  const [header, payload, signature] = state.token.split('.');
+  const claims = JSON.parse(base64UrlDecode(payload));
+  claims.role = claims.role === 'STAFF' ? 'STUDENT' : 'STAFF';
+  const forged = [header, base64UrlEncode(JSON.stringify(claims)), signature].join('.');
+  await api('GET', '/notifications', { token: forged });
+}
+
+function base64UrlDecode(text) {
+  const b64 = text.replace(/-/g, '+').replace(/_/g, '/');
+  return atob(b64 + '='.repeat((4 - (b64.length % 4)) % 4));
+}
+
+function base64UrlEncode(text) {
+  return btoa(text).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
 // --- generic table ---------------------------------------------------------------------------------
