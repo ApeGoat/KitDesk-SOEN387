@@ -14,6 +14,7 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
+import org.springframework.test.context.TestPropertySource;
 
 /**
  * The same races with the row locks taken out: inside this test only, the service's
@@ -24,6 +25,11 @@ import org.springframework.context.annotation.Primary;
  * lock one student gets more lenses than allowed.
  */
 @Import(ReservationRaceWithoutLocksHttpTest.NoLocks.class)
+// Without the locks, the 50 inserts can deadlock inside the constraint check, and PostgreSQL
+// breaks one deadlock per second (its deadlock_timeout). On a slow machine that took ~40 s in
+// CI, so requests still queued for one of the 10 pooled connections hit Hikari's 30 s timeout
+// and got 503. A longer wait, for this test only, lets every request reach the database.
+@TestPropertySource(properties = "spring.datasource.hikari.connection-timeout=120000")
 class ReservationRaceWithoutLocksHttpTest extends RaceScenarios {
 
     @TestConfiguration(proxyBeanMethods = false)
