@@ -289,8 +289,12 @@ class RepositoryConcurrencyTest {
         List<Outcome<String>> outcomes = Concurrently.run(tasks);
 
         assertThat(count(outcomes, true)).isEqualTo(1);
+        // Each loser is refused by the database: usually as an overlap, but two inserts checking
+        // the constraint at once can wait on each other, and PostgreSQL then aborts one as a
+        // deadlock. The booking service answers both with UNIT_UNAVAILABLE.
         assertThat(outcomes).filteredOn(o -> !o.succeeded()).hasSize(7)
-                .allSatisfy(o -> assertThat(DatabaseConstraints.isReservationOverlap(o.error())).isTrue());
+                .allSatisfy(o -> assertThat(DatabaseConstraints.isReservationOverlap(o.error())
+                        || DatabaseConstraints.isConcurrencyAbort(o.error())).isTrue());
         assertThat(activeCount(cam)).isEqualTo(1);
     }
 
@@ -463,17 +467,9 @@ class RepositoryConcurrencyTest {
         // the overlap. Either way the database refused the second booking, which is the point.
         assertThat(outcomes).filteredOn(o -> !o.succeeded()).singleElement()
                 .satisfies(o -> assertThat(DatabaseConstraints.isReservationOverlap(o.error())
-                        || isDeadlock(o.error())).isTrue());
+                        || DatabaseConstraints.isConcurrencyAbort(o.error())).isTrue());
     }
 
-    static boolean isDeadlock(Throwable e) {
-        for (Throwable t = e; t != null; t = t.getCause()) {
-            if (t instanceof java.sql.SQLException sql && "40P01".equals(sql.getSQLState())) {
-                return true;
-            }
-        }
-        return false;
-    }
 
     // ---------------------------------------------------------------------------------------
     // 3c. Late-return failsafe: two blocked bookings competing for the one spare unit
@@ -530,8 +526,11 @@ class RepositoryConcurrencyTest {
         List<Outcome<String>> outcomes = Concurrently.run(tasks);
 
         assertThat(count(outcomes, true)).isEqualTo(1);
+        // Overlap or deadlock: either way the database refused the second move (see the
+        // early-pickup race above). The hourly job logs it and tries that booking again next run.
         assertThat(outcomes).filteredOn(o -> !o.succeeded()).singleElement()
-                .satisfies(o -> assertThat(DatabaseConstraints.isReservationOverlap(o.error())).isTrue());
+                .satisfies(o -> assertThat(DatabaseConstraints.isReservationOverlap(o.error())
+                        || DatabaseConstraints.isConcurrencyAbort(o.error())).isTrue());
         assertThat(activeCount(spare)).isEqualTo(1);
     }
 

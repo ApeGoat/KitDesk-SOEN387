@@ -129,7 +129,7 @@ public class ReservationService {
 
         Reservation reservation = Reservation.create(student, unit, booking.startDate(), booking.endDate(),
                 today, clock.instant());
-        save(reservation);
+        saveNew(reservation);
         // Same transaction as the booking: the confirmation email is queued if and only if the
         // booking commits. It is sent later by OutboxWorker, never here.
         outbox.bookingConfirmed(reservation);
@@ -216,6 +216,24 @@ public class ReservationService {
         } catch (ObjectOptimisticLockingFailureException e) {
             throw new DomainRuleViolation(ErrorCatalog.RESERVATION_VERSION_MISMATCH,
                     "Reservation " + reservation.getPublicId() + " was changed by someone else. Re-read it and try again.");
+        }
+    }
+
+    /**
+     * Like {@link #save}, for a new booking. If PostgreSQL aborts the insert because another booking
+     * of the same unit was being inserted at the same moment (a deadlock inside the exclusion
+     * constraint check, or a serialization failure), the booking lost the race for that unit:
+     * UNIT_UNAVAILABLE, the same answer the constraint would have given. Never a 500.
+     */
+    private void saveNew(Reservation reservation) {
+        try {
+            save(reservation);
+        } catch (RuntimeException e) {
+            if (DatabaseConstraints.isConcurrencyAbort(e)) {
+                throw new DomainRuleViolation(ErrorCatalog.UNIT_UNAVAILABLE,
+                        reservation.getUnit().getAssetTag() + " was just booked for some of these days.");
+            }
+            throw e;
         }
     }
 
